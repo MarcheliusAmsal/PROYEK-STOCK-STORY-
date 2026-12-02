@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="ss-card" style="max-width: 560px; margin: 40px auto;">
+    <div class="card-body-custom text-center" style="padding: 48px 32px;">
+        <div class="forbidden-icon-wrap">
+            <span class="material-symbols-outlined" aria-hidden="true">gpp_maybe</span>
+        </div>
+        <div class="ss-badge badge-danger mb-3">403 Forbidden</div>
+        <h1 style="font-size: 24px; font-weight: 800; color: var(--text-primary); margin-bottom: 10px;">
+            Akses Ditolak
+        </h1>
+        <p style="font-size: 14px; color: var(--text-secondary); margin-bottom: 24px;">
+            Maaf, halaman ini hanya dapat diakses oleh pengguna dengan peran <strong>Admin</strong>.
+            Akun Anda saat ini login sebagai <strong>{{ session.get('role', 'petugas') | capitalize }}</strong>.
+        </p>
+        <div class="d-flex justify-content-center gap-2 flex-wrap">
+            <a href="{{ url_for('dashboard') }}" class="btn-primary-ss">
+                <span class="material-symbols-outlined" aria-hidden="true">dashboard</span>
+                Kembali ke Dashboard
+            </a>
+            <a href="{{ url_for('data_barang') }}" class="btn-outline-ss">
+                <span class="material-symbols-outlined" aria-hidden="true">inventory</span>
+                Lihat Data Barang
+            </a>
+        </div>
+    </div>
+</div>
+{% endblock %}

@@ -3,12 +3,14 @@
 {% block content %}
 <div class="page-header">
     <h1>Data Barang</h1>
+    {% if session.get('role') == 'admin' %}
     <div class="header-actions">
         <a href="{{ url_for('tambah_barang') }}" class="btn-primary-ss">
             <span class="material-symbols-outlined">add</span>
             Tambah Barang
         </a>
     </div>
+    {% endif %}
 </div>
 
 <!-- Filter Bar -->
@@ -52,7 +54,9 @@
                         <th>Harga</th>
                         <th>Lokasi</th>
                         <th>Status</th>
+                        {% if session.get('role') == 'admin' %}
                         <th>Aksi</th>
+                        {% endif %}
                     </tr>
                 </thead>
                 <tbody>
@@ -79,6 +83,7 @@
                                 <span class="ss-badge badge-success">Aman</span>
                             {% endif %}
                         </td>
+                        {% if session.get('role') == 'admin' %}
                         <td>
                             <div style="display:flex; gap:6px;">
                                 <a href="{{ url_for('edit_barang', barang_id=b.id) }}" class="action-btn" title="Edit">
@@ -89,6 +94,7 @@
                                 </button>
                             </div>
                         </td>
+                        {% endif %}
                     </tr>
                     {% endfor %}
                 </tbody>
@@ -104,6 +110,7 @@
     </div>
 </div>
 
+{% if session.get('role') == 'admin' %}
 <!-- Delete Confirmation Modal -->
 <div class="modal-overlay" id="deleteModal">
     <div class="modal-box">
@@ -126,9 +133,11 @@
         </div>
     </div>
 </div>
+{% endif %}
 {% endblock %}
 
 {% block scripts %}
+{% if session.get('role') == 'admin' %}
 <script>
     function confirmDelete(id, name) {
         document.getElementById('deleteItemName').textContent = name;
@@ -138,8 +147,9 @@
     function closeDeleteModal() {
         document.getElementById('deleteModal').classList.remove('show');
     }
-    document.getElementById('deleteModal').addEventListener('click', function(e) {
+    document.getElementById('deleteModal')?.addEventListener('click', function(e) {
         if (e.target === this) closeDeleteModal();
     });
 </script>
+{% endif %}
 {% endblock %}

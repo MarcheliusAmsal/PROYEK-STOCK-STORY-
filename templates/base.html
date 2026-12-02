@@ -69,10 +69,12 @@
                     Riwayat Transaksi
                 </a>
 
+                {% if session.get('role') == 'admin' %}
                 <a href="{{ url_for('laporan') }}" class="nav-item {{ 'active' if page_title == 'Laporan Inventaris' }}">
                     <span class="material-symbols-outlined">assessment</span>
                     Laporan Inventaris
                 </a>
+                {% endif %}
 
                 <div class="nav-section-label">Pengaturan</div>
 
@@ -89,7 +91,7 @@
 
             <!-- Sidebar Footer -->
             <div class="sidebar-footer">
-                <a href="#" class="nav-item" onclick="event.preventDefault();">
+                <a href="{{ url_for('logout') }}" class="nav-item">
                     <span class="material-symbols-outlined">logout</span>
                     Keluar
                 </a>
@@ -119,7 +121,17 @@
                         <span class="material-symbols-outlined">notifications</span>
                         <span class="notif-dot"></span>
                     </button>
-                    <a href="{{ url_for('profil') }}" class="topbar-avatar" title="Profil">AR</a>
+                    <a href="{{ url_for('profil') }}" class="topbar-user" title="Profil {{ session.get('nama', '') }}">
+                        <span class="topbar-avatar">{{ session.get('inisial', 'U') }}</span>
+                        <span class="topbar-user-info d-none d-sm-flex">
+                            <span class="topbar-user-name">{{ session.get('nama', 'Pengguna') }}</span>
+                            <span class="topbar-role-badge role-{{ session.get('role', 'petugas') }}">{{ session.get('role', '') | upper }}</span>
+                        </span>
+                    </a>
+                    <a href="{{ url_for('logout') }}" class="topbar-logout-btn" title="Logout" aria-label="Logout">
+                        <span class="material-symbols-outlined">logout</span>
+                        <span class="d-none d-lg-inline">Logout</span>
+                    </a>
                 </div>
             </header>
 

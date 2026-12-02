@@ -13,7 +13,12 @@
                 <div class="profile-avatar">{{ user.avatar_initial }}</div>
                 <div class="profile-info" style="text-align:center;">
                     <h2>{{ user.nama }}</h2>
-                    <div class="profile-role">{{ user.role }}</div>
+                    <div class="profile-role">{{ user.jabatan }}</div>
+                    <div class="mt-2 mb-1">
+                        <span class="ss-badge {{ 'badge-primary' if user.role == 'admin' else 'badge-info' }}">
+                            Role: {{ user.role | upper }}
+                        </span>
+                    </div>
                     <div class="profile-company">{{ user.perusahaan }}</div>
                 </div>
             </div>
@@ -59,8 +64,8 @@
                 <div class="profile-detail-row">
                     <div class="detail-icon"><span class="material-symbols-outlined">badge</span></div>
                     <div>
-                        <div class="detail-label">Peran</div>
-                        <div class="detail-value">{{ user.role }}</div>
+                        <div class="detail-label">Jabatan &amp; Peran</div>
+                        <div class="detail-value">{{ user.jabatan }} ({{ user.role | capitalize }})</div>
                     </div>
                 </div>
                 <div class="profile-detail-row">

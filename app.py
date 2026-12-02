@@ -1,18 +1,60 @@
 """
 StockStory - Inventory Dashboard
-Flask Application with dummy data for all screens.
+Flask Application with authentication, RBAC, and JWT API.
 """
-from flask import Flask, render_template, request, redirect, url_for, flash, jsonify
-from datetime import datetime, timedelta
-import random
 import json
+import os
+import random
+from datetime import datetime, timedelta, timezone
+from functools import wraps
+
+import jwt
+from dotenv import load_dotenv
+from flask import Flask, flash, g, jsonify, redirect, render_template, request, session, url_for
+from werkzeug.security import check_password_hash, generate_password_hash
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+load_dotenv(os.path.join(BASE_DIR, '.env'))
 
 app = Flask(__name__)
-app.secret_key = 'stockstory-secret-key-2026'
+app.secret_key = os.getenv('SECRET_KEY')
+JWT_SECRET_KEY = os.getenv('JWT_SECRET_KEY')
+
+if not app.secret_key or not JWT_SECRET_KEY:
+    raise RuntimeError('SECRET_KEY dan JWT_SECRET_KEY harus diatur di file .env')
 
 # ───────────────────────────────────────────
-# DUMMY DATA
+# DUMMY DATA & USERS
 # ───────────────────────────────────────────
+
+USERS = {
+    'admin': {
+        'username': 'admin',
+        'password_hash': generate_password_hash('admin123'),
+        'role': 'admin',
+        'jabatan': 'Admin Gudang',
+        'nama': 'Ahmad Rizky',
+        'email': 'ahmad.rizky@stockstory.id',
+        'perusahaan': 'PT. StockStory Indonesia',
+        'telepon': '+62 812 3456 7890',
+        'alamat': 'Jl. Merdeka No. 123, Jakarta Pusat',
+        'bergabung': '15 Januari 2025',
+        'avatar_initial': 'AR',
+    },
+    'petugas': {
+        'username': 'petugas',
+        'password_hash': generate_password_hash('petugas123'),
+        'role': 'petugas',
+        'jabatan': 'Staf Petugas Gudang',
+        'nama': 'Budi Santoso',
+        'email': 'budi.petugas@stockstory.id',
+        'perusahaan': 'PT. StockStory Indonesia',
+        'telepon': '+62 813 9876 5432',
+        'alamat': 'Jl. Sudirman No. 45, Jakarta Selatan',
+        'bergabung': '10 Maret 2025',
+        'avatar_initial': 'BS',
+    },
+}
 
 CATEGORIES = ['Elektronik', 'Makanan', 'Minuman', 'Pakaian', 'Alat Tulis', 'Peralatan', 'Lainnya']
 
@@ -60,17 +102,6 @@ def generate_transactions():
 
 TRANSACTIONS = generate_transactions()
 
-USER_PROFILE = {
-    'nama': 'Ahmad Rizky',
-    'email': 'ahmad.rizky@stockstory.id',
-    'role': 'Admin Gudang',
-    'perusahaan': 'PT. StockStory Indonesia',
-    'telepon': '+62 812 3456 7890',
-    'alamat': 'Jl. Merdeka No. 123, Jakarta Pusat',
-    'bergabung': '15 Januari 2025',
-    'avatar_initial': 'AR',
-}
-
 FAQ_LIST = [
     {
         'q': 'Bagaimana cara menambah barang baru?',
@@ -99,8 +130,77 @@ FAQ_LIST = [
 ]
 
 # ───────────────────────────────────────────
+# AUTHENTICATION & AUTHORIZATION HELPERS
+# ───────────────────────────────────────────
+
+
+def find_user(identifier):
+    """Find user record by username or email (case-insensitive)."""
+    if not identifier:
+        return None
+    key = identifier.strip().lower()
+    if key in USERS:
+        return USERS[key]
+    return next((u for u in USERS.values() if u['email'].lower() == key), None)
+
+
+def login_required(f):
+    """Ensure user has an active authenticated session."""
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        username = session.get('username')
+        if not username or username not in USERS:
+            flash('Silakan login terlebih dahulu untuk mengakses halaman ini.', 'warning')
+            return redirect(url_for('login', next=request.path))
+        return f(*args, **kwargs)
+    return decorated_function
+
+
+def role_required(*roles):
+    """Restrict route access to users whose role is in `roles`."""
+    def decorator(f):
+        @wraps(f)
+        def decorated_function(*args, **kwargs):
+            username = session.get('username')
+            if not username or username not in USERS:
+                flash('Silakan login terlebih dahulu untuk mengakses halaman ini.', 'warning')
+                return redirect(url_for('login', next=request.path))
+            if session.get('role') not in roles:
+                flash('Akses ditolak! Anda tidak memiliki izin untuk mengakses fitur tersebut.', 'warning')
+                return render_template('403.html', page_title='Akses Ditolak'), 403
+            return f(*args, **kwargs)
+        return decorated_function
+    return decorator
+
+
+def jwt_required(f):
+    """Validate Bearer JWT token on API endpoints."""
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        auth_header = request.headers.get('Authorization', '')
+        if not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Token tidak ditemukan. Gunakan header Authorization: Bearer <token>'}), 401
+
+        token = auth_header.split(' ', 1)[1].strip()
+        if not token:
+            return jsonify({'error': 'Token kosong atau format header tidak valid'}), 401
+
+        try:
+            payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=['HS256'])
+        except jwt.ExpiredSignatureError:
+            return jsonify({'error': 'Token sudah kedaluwarsa'}), 401
+        except jwt.InvalidTokenError:
+            return jsonify({'error': 'Token tidak valid'}), 401
+
+        g.jwt_user = payload
+        return f(*args, **kwargs)
+    return decorated_function
+
+
+# ───────────────────────────────────────────
 # HELPER FUNCTIONS
 # ───────────────────────────────────────────
+
 
 def get_kpi():
     """Calculate KPI data for dashboard."""
@@ -170,15 +270,59 @@ def format_rupiah(value):
 app.jinja_env.filters['rupiah'] = format_rupiah
 
 # ───────────────────────────────────────────
+# AUTH ROUTES
+# ───────────────────────────────────────────
+
+
+@app.route('/login', methods=['GET', 'POST'])
+def login():
+    if session.get('username') in USERS:
+        return redirect(url_for('dashboard'))
+
+    if request.method == 'POST':
+        username_input = request.form.get('username', '').strip()
+        password = request.form.get('password', '')
+        user = find_user(username_input)
+
+        if user and check_password_hash(user['password_hash'], password):
+            session.clear()
+            session['username'] = user['username']
+            session['nama'] = user['nama']
+            session['role'] = user['role']
+            session['inisial'] = user['avatar_initial']
+            flash(f"Selamat datang, {user['nama']}!", 'success')
+
+            next_url = request.args.get('next', '')
+            if next_url and next_url.startswith('/') and not next_url.startswith('//'):
+                return redirect(next_url)
+            return redirect(url_for('dashboard'))
+
+        flash('Username atau password salah. Silakan coba lagi.', 'danger')
+        return render_template('login.html', username=username_input)
+
+    return render_template('login.html', username='')
+
+
+@app.route('/logout')
+def logout():
+    session.clear()
+    flash('Anda telah berhasil keluar dari sistem.', 'success')
+    return redirect(url_for('login'))
+
+
+# ───────────────────────────────────────────
 # ROUTES
 # ───────────────────────────────────────────
 
+
 @app.route('/')
+@login_required
 def index():
     return redirect(url_for('dashboard'))
 
 
 @app.route('/dashboard')
+@login_required
 def dashboard():
     kpi = get_kpi()
     timeline = get_timeline()
@@ -193,6 +337,7 @@ def dashboard():
 
 
 @app.route('/data-barang')
+@login_required
 def data_barang():
     search = request.args.get('search', '').lower()
     kategori = request.args.get('kategori', '')
@@ -210,9 +355,11 @@ def data_barang():
 
 
 @app.route('/tambah-barang', methods=['GET', 'POST'])
+@login_required
+@role_required('admin')
 def tambah_barang():
     if request.method == 'POST':
-        new_id = max(b['id'] for b in BARANG_LIST) + 1
+        new_id = max((b['id'] for b in BARANG_LIST), default=0) + 1
         new_kode = f"BRG-{str(new_id).zfill(3)}"
         item = {
             'id': new_id,
@@ -236,6 +383,8 @@ def tambah_barang():
 
 
 @app.route('/edit-barang/<int:barang_id>', methods=['GET', 'POST'])
+@login_required
+@role_required('admin')
 def edit_barang(barang_id):
     barang = next((b for b in BARANG_LIST if b['id'] == barang_id), None)
     if not barang:
@@ -259,14 +408,21 @@ def edit_barang(barang_id):
 
 
 @app.route('/hapus-barang/<int:barang_id>')
+@login_required
+@role_required('admin')
 def hapus_barang(barang_id):
     global BARANG_LIST
+    existing = next((b for b in BARANG_LIST if b['id'] == barang_id), None)
+    if not existing:
+        flash('Barang tidak ditemukan!', 'danger')
+        return redirect(url_for('data_barang'))
     BARANG_LIST = [b for b in BARANG_LIST if b['id'] != barang_id]
     flash('Barang berhasil dihapus!', 'success')
     return redirect(url_for('data_barang'))
 
 
 @app.route('/barang-masuk', methods=['GET', 'POST'])
+@login_required
 def barang_masuk():
     if request.method == 'POST':
         barang_id = int(request.form.get('barang_id', 0))
@@ -286,7 +442,7 @@ def barang_masuk():
                 'satuan': barang['satuan'],
                 'tanggal': datetime.now().strftime('%Y-%m-%d'),
                 'keterangan': request.form.get('keterangan', ''),
-                'petugas': USER_PROFILE['nama'],
+                'petugas': session.get('nama', 'Petugas'),
             }
             TRANSACTIONS.insert(0, new_trx)
             flash(f'{jumlah} {barang["satuan"]} {barang["nama"]} berhasil ditambahkan ke stok!', 'success')
@@ -302,6 +458,7 @@ def barang_masuk():
 
 
 @app.route('/barang-keluar', methods=['GET', 'POST'])
+@login_required
 def barang_keluar():
     if request.method == 'POST':
         barang_id = int(request.form.get('barang_id', 0))
@@ -321,7 +478,7 @@ def barang_keluar():
                 'satuan': barang['satuan'],
                 'tanggal': datetime.now().strftime('%Y-%m-%d'),
                 'keterangan': request.form.get('keterangan', ''),
-                'petugas': USER_PROFILE['nama'],
+                'petugas': session.get('nama', 'Petugas'),
             }
             TRANSACTIONS.insert(0, new_trx)
             flash(f'{jumlah} {barang["satuan"]} {barang["nama"]} berhasil dikeluarkan dari stok!', 'success')
@@ -337,6 +494,7 @@ def barang_keluar():
 
 
 @app.route('/riwayat')
+@login_required
 def riwayat():
     tipe = request.args.get('tipe', '')
     search = request.args.get('search', '').lower()
@@ -353,6 +511,8 @@ def riwayat():
 
 
 @app.route('/laporan')
+@login_required
+@role_required('admin')
 def laporan():
     kpi = get_kpi()
     kategori_data = get_kategori_data()
@@ -385,13 +545,16 @@ def laporan():
 
 
 @app.route('/profil')
+@login_required
 def profil():
+    user = USERS.get(session.get('username'))
     return render_template('profil.html',
-                           user=USER_PROFILE,
+                           user=user,
                            page_title='Profil')
 
 
 @app.route('/bantuan')
+@login_required
 def bantuan():
     return render_template('bantuan.html',
                            faq_list=FAQ_LIST,
@@ -399,14 +562,63 @@ def bantuan():
 
 
 # ───────────────────────────────────────────
-# API ENDPOINTS (for AJAX)
+# API ENDPOINTS (JWT PROTECTED)
 # ───────────────────────────────────────────
 
-@app.route('/api/barang/<int:barang_id>')
+
+@app.route('/api/login', methods=['POST'])
+def api_login():
+    data = request.get_json(silent=True)
+    if not data or not data.get('username') or not data.get('password'):
+        return jsonify({'error': 'Username dan password wajib diisi'}), 400
+
+    user = find_user(data.get('username'))
+    if not user or not check_password_hash(user['password_hash'], data.get('password')):
+        return jsonify({'error': 'Username atau password salah'}), 401
+
+    now = datetime.now(timezone.utc)
+    exp = now + timedelta(hours=1)
+    payload = {
+        'sub': user['username'],
+        'username': user['username'],
+        'nama': user['nama'],
+        'role': user['role'],
+        'iat': now,
+        'exp': exp,
+    }
+    token = jwt.encode(payload, JWT_SECRET_KEY, algorithm='HS256')
+    return jsonify({
+        'message': 'Login berhasil',
+        'access_token': token,
+        'token_type': 'Bearer',
+        'expires_in': 3600,
+        'role': user['role'],
+        'user': {
+            'username': user['username'],
+            'nama': user['nama'],
+            'role': user['role'],
+            'jabatan': user['jabatan'],
+        },
+    }), 200
+
+
+@app.route('/api/barang', methods=['GET'])
+@jwt_required
+def api_barang_list():
+    return jsonify({
+        'status': 'success',
+        'total': len(BARANG_LIST),
+        'requested_by': g.jwt_user.get('username'),
+        'data': BARANG_LIST,
+    }), 200
+
+
+@app.route('/api/barang/<int:barang_id>', methods=['GET'])
+@jwt_required
 def api_barang_detail(barang_id):
     barang = next((b for b in BARANG_LIST if b['id'] == barang_id), None)
     if barang:
-        return jsonify(barang)
+        return jsonify(barang), 200
     return jsonify({'error': 'Not found'}), 404
 
 
