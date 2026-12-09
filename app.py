@@ -1,17 +1,19 @@
 """
 StockStory - Inventory Dashboard
-Flask Application with authentication, RBAC, and JWT API.
+Flask Application with MySQL persistence, authentication, RBAC, and JWT API.
 """
 import json
 import os
-import random
+import uuid
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 
 import jwt
 from dotenv import load_dotenv
 from flask import Flask, flash, g, jsonify, redirect, render_template, request, session, url_for
-from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.security import check_password_hash
+
+from db import get_connection
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 load_dotenv(os.path.join(BASE_DIR, '.env'))
@@ -24,83 +26,10 @@ if not app.secret_key or not JWT_SECRET_KEY:
     raise RuntimeError('SECRET_KEY dan JWT_SECRET_KEY harus diatur di file .env')
 
 # ───────────────────────────────────────────
-# DUMMY DATA & USERS
+# STATIC REFERENCE DATA
 # ───────────────────────────────────────────
 
-USERS = {
-    'admin': {
-        'username': 'admin',
-        'password_hash': generate_password_hash('admin123'),
-        'role': 'admin',
-        'jabatan': 'Admin Gudang',
-        'nama': 'Ahmad Rizky',
-        'email': 'ahmad.rizky@stockstory.id',
-        'perusahaan': 'PT. StockStory Indonesia',
-        'telepon': '+62 812 3456 7890',
-        'alamat': 'Jl. Merdeka No. 123, Jakarta Pusat',
-        'bergabung': '15 Januari 2025',
-        'avatar_initial': 'AR',
-    },
-    'petugas': {
-        'username': 'petugas',
-        'password_hash': generate_password_hash('petugas123'),
-        'role': 'petugas',
-        'jabatan': 'Staf Petugas Gudang',
-        'nama': 'Budi Santoso',
-        'email': 'budi.petugas@stockstory.id',
-        'perusahaan': 'PT. StockStory Indonesia',
-        'telepon': '+62 813 9876 5432',
-        'alamat': 'Jl. Sudirman No. 45, Jakarta Selatan',
-        'bergabung': '10 Maret 2025',
-        'avatar_initial': 'BS',
-    },
-}
-
 CATEGORIES = ['Elektronik', 'Makanan', 'Minuman', 'Pakaian', 'Alat Tulis', 'Peralatan', 'Lainnya']
-
-BARANG_LIST = [
-    {'id': 1, 'kode': 'BRG-001', 'nama': 'Laptop ASUS VivoBook', 'kategori': 'Elektronik', 'stok': 25, 'satuan': 'Unit', 'harga': 8500000, 'lokasi': 'Gudang A', 'stok_min': 5, 'gambar': '', 'deskripsi': 'Laptop ASUS VivoBook 14 inch, RAM 8GB, SSD 512GB'},
-    {'id': 2, 'kode': 'BRG-002', 'nama': 'Mouse Wireless Logitech', 'kategori': 'Elektronik', 'stok': 150, 'satuan': 'Unit', 'harga': 250000, 'lokasi': 'Gudang A', 'stok_min': 20, 'gambar': '', 'deskripsi': 'Mouse wireless Logitech M331 Silent'},
-    {'id': 3, 'kode': 'BRG-003', 'nama': 'Kertas HVS A4 80gsm', 'kategori': 'Alat Tulis', 'stok': 500, 'satuan': 'Rim', 'harga': 55000, 'lokasi': 'Gudang B', 'stok_min': 50, 'gambar': '', 'deskripsi': 'Kertas HVS A4 80 gram, 500 lembar per rim'},
-    {'id': 4, 'kode': 'BRG-004', 'nama': 'Tinta Printer Canon', 'kategori': 'Alat Tulis', 'stok': 80, 'satuan': 'Botol', 'harga': 95000, 'lokasi': 'Gudang B', 'stok_min': 10, 'gambar': '', 'deskripsi': 'Tinta printer Canon GI-790 Black'},
-    {'id': 5, 'kode': 'BRG-005', 'nama': 'Mie Instan Goreng', 'kategori': 'Makanan', 'stok': 1200, 'satuan': 'Pcs', 'harga': 3500, 'lokasi': 'Gudang C', 'stok_min': 100, 'gambar': '', 'deskripsi': 'Mie instan goreng rasa original'},
-    {'id': 6, 'kode': 'BRG-006', 'nama': 'Air Mineral 600ml', 'kategori': 'Minuman', 'stok': 2400, 'satuan': 'Botol', 'harga': 4000, 'lokasi': 'Gudang C', 'stok_min': 200, 'gambar': '', 'deskripsi': 'Air mineral kemasan botol 600ml'},
-    {'id': 7, 'kode': 'BRG-007', 'nama': 'Kaos Polos Hitam', 'kategori': 'Pakaian', 'stok': 300, 'satuan': 'Pcs', 'harga': 75000, 'lokasi': 'Gudang D', 'stok_min': 30, 'gambar': '', 'deskripsi': 'Kaos polos cotton combed 30s warna hitam'},
-    {'id': 8, 'kode': 'BRG-008', 'nama': 'Keyboard Mechanical', 'kategori': 'Elektronik', 'stok': 45, 'satuan': 'Unit', 'harga': 450000, 'lokasi': 'Gudang A', 'stok_min': 10, 'gambar': '', 'deskripsi': 'Keyboard mechanical RGB blue switch'},
-    {'id': 9, 'kode': 'BRG-009', 'nama': 'Sapu Lantai', 'kategori': 'Peralatan', 'stok': 60, 'satuan': 'Pcs', 'harga': 35000, 'lokasi': 'Gudang E', 'stok_min': 10, 'gambar': '', 'deskripsi': 'Sapu lantai ijuk gagang kayu'},
-    {'id': 10, 'kode': 'BRG-010', 'nama': 'Pulpen Pilot G2', 'kategori': 'Alat Tulis', 'stok': 3, 'satuan': 'Lusin', 'harga': 180000, 'lokasi': 'Gudang B', 'stok_min': 5, 'gambar': '', 'deskripsi': 'Pulpen gel Pilot G2 0.5mm hitam'},
-]
-
-
-def generate_transactions():
-    """Generate dummy transaction history."""
-    types = ['masuk', 'keluar']
-    transactions = []
-    for i in range(1, 51):
-        tipe = random.choice(types)
-        brg = random.choice(BARANG_LIST)
-        qty = random.randint(1, 50)
-        days_ago = random.randint(0, 60)
-        tanggal = (datetime.now() - timedelta(days=days_ago)).strftime('%Y-%m-%d')
-        transactions.append({
-            'id': i,
-            'kode_transaksi': f"TRX-{str(i).zfill(4)}",
-            'tipe': tipe,
-            'barang_id': brg['id'],
-            'barang_nama': brg['nama'],
-            'barang_kode': brg['kode'],
-            'kategori': brg['kategori'],
-            'jumlah': qty,
-            'satuan': brg['satuan'],
-            'tanggal': tanggal,
-            'keterangan': f"{'Penerimaan' if tipe == 'masuk' else 'Pengeluaran'} barang dari {'supplier' if tipe == 'masuk' else 'departemen'}",
-            'petugas': random.choice(['Ahmad Rizky', 'Siti Nurhaliza', 'Budi Santoso', 'Dewi Lestari']),
-        })
-    transactions.sort(key=lambda x: x['tanggal'], reverse=True)
-    return transactions
-
-
-TRANSACTIONS = generate_transactions()
 
 FAQ_LIST = [
     {
@@ -129,27 +58,98 @@ FAQ_LIST = [
     },
 ]
 
+ITEM_COLUMNS = (
+    'id, kode, nama, kategori, stok, satuan, harga, lokasi, stok_min, gambar, deskripsi'
+)
+
+# ───────────────────────────────────────────
+# DATABASE HELPERS
+# ───────────────────────────────────────────
+
+
+def fetch_one(sql, params=()):
+    """Execute a SELECT query and return a single row dictionary or None."""
+    with get_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(sql, params)
+            return cursor.fetchone()
+
+
+def fetch_all(sql, params=()):
+    """Execute a SELECT query and return a list of row dictionaries."""
+    with get_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(sql, params)
+            return cursor.fetchall()
+
+
+def record_transaction(cursor, tipe, barang, jumlah, keterangan, petugas, user_id=None):
+    """Insert a stock movement transaction and assign sequential TRX code."""
+    temp_kode = f"TMP-{uuid.uuid4().hex[:12]}"
+    tanggal = datetime.now().strftime('%Y-%m-%d')
+    cursor.execute(
+        """
+        INSERT INTO transactions (
+            kode_transaksi, tipe, item_id, user_id,
+            barang_nama, barang_kode, kategori, jumlah, satuan,
+            tanggal, keterangan, petugas
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        """,
+        (
+            temp_kode,
+            tipe,
+            barang['id'],
+            user_id,
+            barang['nama'],
+            barang['kode'],
+            barang['kategori'],
+            jumlah,
+            barang['satuan'],
+            tanggal,
+            keterangan,
+            petugas,
+        ),
+    )
+    trx_id = cursor.lastrowid
+    kode_trx = f"TRX-{str(trx_id).zfill(4)}"
+    cursor.execute(
+        "UPDATE transactions SET kode_transaksi = %s WHERE id = %s",
+        (kode_trx, trx_id),
+    )
+    return kode_trx
+
+
 # ───────────────────────────────────────────
 # AUTHENTICATION & AUTHORIZATION HELPERS
 # ───────────────────────────────────────────
 
 
 def find_user(identifier):
-    """Find user record by username or email (case-insensitive)."""
+    """Find user record by username or email (case-insensitive) from MySQL."""
     if not identifier:
         return None
     key = identifier.strip().lower()
-    if key in USERS:
-        return USERS[key]
-    return next((u for u in USERS.values() if u['email'].lower() == key), None)
+    return fetch_one(
+        "SELECT * FROM users WHERE LOWER(username) = %s OR LOWER(email) = %s LIMIT 1",
+        (key, key),
+    )
+
+
+def get_session_user():
+    """Return the currently logged-in user row from MySQL, or None."""
+    username = session.get('username')
+    if not username:
+        return None
+    return fetch_one("SELECT * FROM users WHERE username = %s LIMIT 1", (username,))
 
 
 def login_required(f):
     """Ensure user has an active authenticated session."""
     @wraps(f)
     def decorated_function(*args, **kwargs):
-        username = session.get('username')
-        if not username or username not in USERS:
+        user = get_session_user()
+        if not user:
+            session.clear()
             flash('Silakan login terlebih dahulu untuk mengakses halaman ini.', 'warning')
             return redirect(url_for('login', next=request.path))
         return f(*args, **kwargs)
@@ -161,11 +161,12 @@ def role_required(*roles):
     def decorator(f):
         @wraps(f)
         def decorated_function(*args, **kwargs):
-            username = session.get('username')
-            if not username or username not in USERS:
+            user = get_session_user()
+            if not user:
+                session.clear()
                 flash('Silakan login terlebih dahulu untuk mengakses halaman ini.', 'warning')
                 return redirect(url_for('login', next=request.path))
-            if session.get('role') not in roles:
+            if user['role'] not in roles:
                 flash('Akses ditolak! Anda tidak memiliki izin untuk mengakses fitur tersebut.', 'warning')
                 return render_template('403.html', page_title='Akses Ditolak'), 403
             return f(*args, **kwargs)
@@ -203,28 +204,52 @@ def jwt_required(f):
 
 
 def get_kpi():
-    """Calculate KPI data for dashboard."""
-    total_barang = len(BARANG_LIST)
-    total_stok = sum(b['stok'] for b in BARANG_LIST)
-    total_nilai = sum(b['stok'] * b['harga'] for b in BARANG_LIST)
-    stok_rendah = sum(1 for b in BARANG_LIST if b['stok'] <= b['stok_min'])
-    masuk_bulan_ini = sum(1 for t in TRANSACTIONS if t['tipe'] == 'masuk' and t['tanggal'] >= datetime.now().strftime('%Y-%m-01'))
-    keluar_bulan_ini = sum(1 for t in TRANSACTIONS if t['tipe'] == 'keluar' and t['tanggal'] >= datetime.now().strftime('%Y-%m-01'))
+    """Calculate KPI data for dashboard from MySQL."""
+    item_stats = fetch_one(
+        """
+        SELECT
+            COUNT(*) AS total_barang,
+            COALESCE(SUM(stok), 0) AS total_stok,
+            COALESCE(SUM(stok * harga), 0) AS total_nilai,
+            COALESCE(SUM(CASE WHEN stok <= stok_min THEN 1 ELSE 0 END), 0) AS stok_rendah
+        FROM items
+        """
+    )
+    month_start = datetime.now().strftime('%Y-%m-01')
+    trx_stats = fetch_one(
+        """
+        SELECT
+            COALESCE(SUM(CASE WHEN tipe = 'masuk' THEN 1 ELSE 0 END), 0) AS masuk_bulan_ini,
+            COALESCE(SUM(CASE WHEN tipe = 'keluar' THEN 1 ELSE 0 END), 0) AS keluar_bulan_ini
+        FROM transactions
+        WHERE tanggal >= %s
+        """,
+        (month_start,),
+    )
 
     return {
-        'total_barang': total_barang,
-        'total_stok': total_stok,
-        'total_nilai': total_nilai,
-        'stok_rendah': stok_rendah,
-        'masuk_bulan_ini': masuk_bulan_ini,
-        'keluar_bulan_ini': keluar_bulan_ini,
+        'total_barang': int(item_stats['total_barang']),
+        'total_stok': int(item_stats['total_stok']),
+        'total_nilai': int(item_stats['total_nilai']),
+        'stok_rendah': int(item_stats['stok_rendah']),
+        'masuk_bulan_ini': int(trx_stats['masuk_bulan_ini']),
+        'keluar_bulan_ini': int(trx_stats['keluar_bulan_ini']),
     }
 
 
 def get_timeline():
-    """Get recent activity timeline."""
+    """Get recent activity timeline from MySQL."""
+    rows = fetch_all(
+        """
+        SELECT tipe, jumlah, satuan, barang_nama, petugas,
+               DATE_FORMAT(tanggal, '%%Y-%%m-%%d') AS tanggal
+        FROM transactions
+        ORDER BY tanggal DESC, id DESC
+        LIMIT 10
+        """
+    )
     timeline = []
-    for t in TRANSACTIONS[:10]:
+    for t in rows:
         icon = 'arrow_downward' if t['tipe'] == 'masuk' else 'arrow_upward'
         color = 'success' if t['tipe'] == 'masuk' else 'danger'
         label = 'Barang Masuk' if t['tipe'] == 'masuk' else 'Barang Keluar'
@@ -240,26 +265,47 @@ def get_timeline():
 
 
 def get_chart_data():
-    """Generate chart data for dashboard."""
+    """Generate 7-day stock movement chart data from MySQL."""
+    start_day = (datetime.now() - timedelta(days=6)).strftime('%Y-%m-%d')
+    rows = fetch_all(
+        """
+        SELECT DATE_FORMAT(tanggal, '%%Y-%%m-%%d') AS day_str,
+               tipe,
+               COALESCE(SUM(jumlah), 0) AS total_qty
+        FROM transactions
+        WHERE tanggal >= %s
+        GROUP BY tanggal, tipe
+        """,
+        (start_day,),
+    )
+    totals = {(r['day_str'], r['tipe']): int(r['total_qty']) for r in rows}
+
     labels = []
     masuk_data = []
     keluar_data = []
     for i in range(6, -1, -1):
         d = datetime.now() - timedelta(days=i)
-        label = d.strftime('%d %b')
-        labels.append(label)
+        labels.append(d.strftime('%d %b'))
         day_str = d.strftime('%Y-%m-%d')
-        masuk_data.append(sum(t['jumlah'] for t in TRANSACTIONS if t['tipe'] == 'masuk' and t['tanggal'] == day_str))
-        keluar_data.append(sum(t['jumlah'] for t in TRANSACTIONS if t['tipe'] == 'keluar' and t['tanggal'] == day_str))
+        masuk_data.append(totals.get((day_str, 'masuk'), 0))
+        keluar_data.append(totals.get((day_str, 'keluar'), 0))
     return {'labels': labels, 'masuk': masuk_data, 'keluar': keluar_data}
 
 
 def get_kategori_data():
-    """Generate per-category stock data for pie chart."""
-    cat_map = {}
-    for b in BARANG_LIST:
-        cat_map[b['kategori']] = cat_map.get(b['kategori'], 0) + b['stok']
-    return {'labels': list(cat_map.keys()), 'data': list(cat_map.values())}
+    """Generate per-category stock data for pie chart from MySQL."""
+    rows = fetch_all(
+        """
+        SELECT kategori, COALESCE(SUM(stok), 0) AS total_stok
+        FROM items
+        GROUP BY kategori
+        ORDER BY MIN(id) ASC
+        """
+    )
+    return {
+        'labels': [r['kategori'] for r in rows],
+        'data': [int(r['total_stok']) for r in rows],
+    }
 
 
 def format_rupiah(value):
@@ -276,7 +322,7 @@ app.jinja_env.filters['rupiah'] = format_rupiah
 
 @app.route('/login', methods=['GET', 'POST'])
 def login():
-    if session.get('username') in USERS:
+    if get_session_user():
         return redirect(url_for('dashboard'))
 
     if request.method == 'POST':
@@ -286,6 +332,7 @@ def login():
 
         if user and check_password_hash(user['password_hash'], password):
             session.clear()
+            session['user_id'] = user['id']
             session['username'] = user['username']
             session['nama'] = user['nama']
             session['role'] = user['role']
@@ -341,11 +388,19 @@ def dashboard():
 def data_barang():
     search = request.args.get('search', '').lower()
     kategori = request.args.get('kategori', '')
-    filtered = BARANG_LIST
+
+    sql = f"SELECT {ITEM_COLUMNS} FROM items WHERE 1=1"
+    params = []
     if search:
-        filtered = [b for b in filtered if search in b['nama'].lower() or search in b['kode'].lower()]
+        like_term = f"%{search}%"
+        sql += " AND (LOWER(nama) LIKE %s OR LOWER(kode) LIKE %s)"
+        params.extend([like_term, like_term])
     if kategori:
-        filtered = [b for b in filtered if b['kategori'] == kategori]
+        sql += " AND kategori = %s"
+        params.append(kategori)
+    sql += " ORDER BY id ASC"
+
+    filtered = fetch_all(sql, tuple(params))
     return render_template('data_barang.html',
                            barang_list=filtered,
                            categories=CATEGORIES,
@@ -359,22 +414,41 @@ def data_barang():
 @role_required('admin')
 def tambah_barang():
     if request.method == 'POST':
-        new_id = max((b['id'] for b in BARANG_LIST), default=0) + 1
-        new_kode = f"BRG-{str(new_id).zfill(3)}"
-        item = {
-            'id': new_id,
-            'kode': new_kode,
-            'nama': request.form.get('nama', ''),
-            'kategori': request.form.get('kategori', ''),
-            'stok': int(request.form.get('stok', 0)),
-            'satuan': request.form.get('satuan', ''),
-            'harga': int(request.form.get('harga', 0)),
-            'lokasi': request.form.get('lokasi', ''),
-            'stok_min': int(request.form.get('stok_min', 0)),
-            'gambar': '',
-            'deskripsi': request.form.get('deskripsi', ''),
-        }
-        BARANG_LIST.append(item)
+        try:
+            stok = int(request.form.get('stok', 0))
+            harga = int(request.form.get('harga', 0))
+            stok_min = int(request.form.get('stok_min', 0))
+        except ValueError:
+            flash('Input stok, harga, dan stok minimum harus berupa angka!', 'danger')
+            return render_template('tambah_barang.html',
+                                   categories=CATEGORIES,
+                                   page_title='Tambah Barang')
+
+        nama = request.form.get('nama', '').strip()
+        kategori = request.form.get('kategori', '').strip()
+        satuan = request.form.get('satuan', '').strip()
+        lokasi = request.form.get('lokasi', '').strip()
+        deskripsi = request.form.get('deskripsi', '').strip()
+        temp_kode = f"TMP-{uuid.uuid4().hex[:12]}"
+
+        with get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO items (
+                        kode, nama, kategori, stok, satuan, harga,
+                        lokasi, stok_min, gambar, deskripsi
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (temp_kode, nama, kategori, stok, satuan, harga, lokasi, stok_min, '', deskripsi),
+                )
+                new_id = cursor.lastrowid
+                new_kode = f"BRG-{str(new_id).zfill(3)}"
+                cursor.execute(
+                    "UPDATE items SET kode = %s WHERE id = %s",
+                    (new_kode, new_id),
+                )
+
         flash('Barang berhasil ditambahkan!', 'success')
         return redirect(url_for('data_barang'))
     return render_template('tambah_barang.html',
@@ -386,19 +460,41 @@ def tambah_barang():
 @login_required
 @role_required('admin')
 def edit_barang(barang_id):
-    barang = next((b for b in BARANG_LIST if b['id'] == barang_id), None)
+    barang = fetch_one(f"SELECT {ITEM_COLUMNS} FROM items WHERE id = %s", (barang_id,))
     if not barang:
         flash('Barang tidak ditemukan!', 'danger')
         return redirect(url_for('data_barang'))
+
     if request.method == 'POST':
-        barang['nama'] = request.form.get('nama', barang['nama'])
-        barang['kategori'] = request.form.get('kategori', barang['kategori'])
-        barang['stok'] = int(request.form.get('stok', barang['stok']))
-        barang['satuan'] = request.form.get('satuan', barang['satuan'])
-        barang['harga'] = int(request.form.get('harga', barang['harga']))
-        barang['lokasi'] = request.form.get('lokasi', barang['lokasi'])
-        barang['stok_min'] = int(request.form.get('stok_min', barang['stok_min']))
-        barang['deskripsi'] = request.form.get('deskripsi', barang['deskripsi'])
+        try:
+            stok = int(request.form.get('stok', barang['stok']))
+            harga = int(request.form.get('harga', barang['harga']))
+            stok_min = int(request.form.get('stok_min', barang['stok_min']))
+        except ValueError:
+            flash('Input stok, harga, dan stok minimum harus berupa angka!', 'danger')
+            return render_template('edit_barang.html',
+                                   barang=barang,
+                                   categories=CATEGORIES,
+                                   page_title='Edit Barang')
+
+        nama = request.form.get('nama', barang['nama'])
+        kategori = request.form.get('kategori', barang['kategori'])
+        satuan = request.form.get('satuan', barang['satuan'])
+        lokasi = request.form.get('lokasi', barang['lokasi'])
+        deskripsi = request.form.get('deskripsi', barang['deskripsi'])
+
+        with get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE items
+                    SET nama = %s, kategori = %s, stok = %s, satuan = %s,
+                        harga = %s, lokasi = %s, stok_min = %s, deskripsi = %s
+                    WHERE id = %s
+                    """,
+                    (nama, kategori, stok, satuan, harga, lokasi, stok_min, deskripsi, barang_id),
+                )
+
         flash('Barang berhasil diperbarui!', 'success')
         return redirect(url_for('data_barang'))
     return render_template('edit_barang.html',
@@ -411,12 +507,12 @@ def edit_barang(barang_id):
 @login_required
 @role_required('admin')
 def hapus_barang(barang_id):
-    global BARANG_LIST
-    existing = next((b for b in BARANG_LIST if b['id'] == barang_id), None)
-    if not existing:
-        flash('Barang tidak ditemukan!', 'danger')
-        return redirect(url_for('data_barang'))
-    BARANG_LIST = [b for b in BARANG_LIST if b['id'] != barang_id]
+    with get_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute("DELETE FROM items WHERE id = %s", (barang_id,))
+            if cursor.rowcount == 0:
+                flash('Barang tidak ditemukan!', 'danger')
+                return redirect(url_for('data_barang'))
     flash('Barang berhasil dihapus!', 'success')
     return redirect(url_for('data_barang'))
 
@@ -425,34 +521,47 @@ def hapus_barang(barang_id):
 @login_required
 def barang_masuk():
     if request.method == 'POST':
-        barang_id = int(request.form.get('barang_id', 0))
-        jumlah = int(request.form.get('jumlah', 0))
-        barang = next((b for b in BARANG_LIST if b['id'] == barang_id), None)
+        try:
+            barang_id = int(request.form.get('barang_id', 0))
+            jumlah = int(request.form.get('jumlah', 0))
+        except ValueError:
+            barang_id = 0
+            jumlah = 0
+
+        barang = fetch_one(f"SELECT {ITEM_COLUMNS} FROM items WHERE id = %s", (barang_id,))
         if barang and jumlah > 0:
-            barang['stok'] += jumlah
-            new_trx = {
-                'id': len(TRANSACTIONS) + 1,
-                'kode_transaksi': f"TRX-{str(len(TRANSACTIONS) + 1).zfill(4)}",
-                'tipe': 'masuk',
-                'barang_id': barang['id'],
-                'barang_nama': barang['nama'],
-                'barang_kode': barang['kode'],
-                'kategori': barang['kategori'],
-                'jumlah': jumlah,
-                'satuan': barang['satuan'],
-                'tanggal': datetime.now().strftime('%Y-%m-%d'),
-                'keterangan': request.form.get('keterangan', ''),
-                'petugas': session.get('nama', 'Petugas'),
-            }
-            TRANSACTIONS.insert(0, new_trx)
+            keterangan = request.form.get('keterangan', '')
+            petugas = session.get('nama', 'Petugas')
+            user_id = session.get('user_id')
+
+            with get_connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute(
+                        "UPDATE items SET stok = stok + %s WHERE id = %s",
+                        (jumlah, barang_id),
+                    )
+                    record_transaction(cursor, 'masuk', barang, jumlah, keterangan, petugas, user_id)
+
             flash(f'{jumlah} {barang["satuan"]} {barang["nama"]} berhasil ditambahkan ke stok!', 'success')
             return redirect(url_for('barang_masuk'))
         else:
             flash('Data tidak valid!', 'danger')
 
-    masuk_list = [t for t in TRANSACTIONS if t['tipe'] == 'masuk'][:20]
+    barang_list = fetch_all(f"SELECT {ITEM_COLUMNS} FROM items ORDER BY id ASC")
+    masuk_list = fetch_all(
+        """
+        SELECT id, kode_transaksi, tipe, item_id AS barang_id,
+               barang_nama, barang_kode, kategori, jumlah, satuan,
+               DATE_FORMAT(tanggal, '%%Y-%%m-%%d') AS tanggal,
+               keterangan, petugas
+        FROM transactions
+        WHERE tipe = 'masuk'
+        ORDER BY tanggal DESC, id DESC
+        LIMIT 20
+        """
+    )
     return render_template('barang_masuk.html',
-                           barang_list=BARANG_LIST,
+                           barang_list=barang_list,
                            masuk_list=masuk_list,
                            page_title='Barang Masuk')
 
@@ -461,34 +570,47 @@ def barang_masuk():
 @login_required
 def barang_keluar():
     if request.method == 'POST':
-        barang_id = int(request.form.get('barang_id', 0))
-        jumlah = int(request.form.get('jumlah', 0))
-        barang = next((b for b in BARANG_LIST if b['id'] == barang_id), None)
-        if barang and jumlah > 0 and barang['stok'] >= jumlah:
-            barang['stok'] -= jumlah
-            new_trx = {
-                'id': len(TRANSACTIONS) + 1,
-                'kode_transaksi': f"TRX-{str(len(TRANSACTIONS) + 1).zfill(4)}",
-                'tipe': 'keluar',
-                'barang_id': barang['id'],
-                'barang_nama': barang['nama'],
-                'barang_kode': barang['kode'],
-                'kategori': barang['kategori'],
-                'jumlah': jumlah,
-                'satuan': barang['satuan'],
-                'tanggal': datetime.now().strftime('%Y-%m-%d'),
-                'keterangan': request.form.get('keterangan', ''),
-                'petugas': session.get('nama', 'Petugas'),
-            }
-            TRANSACTIONS.insert(0, new_trx)
-            flash(f'{jumlah} {barang["satuan"]} {barang["nama"]} berhasil dikeluarkan dari stok!', 'success')
-            return redirect(url_for('barang_keluar'))
-        else:
-            flash('Data tidak valid atau stok tidak mencukupi!', 'danger')
+        try:
+            barang_id = int(request.form.get('barang_id', 0))
+            jumlah = int(request.form.get('jumlah', 0))
+        except ValueError:
+            barang_id = 0
+            jumlah = 0
 
-    keluar_list = [t for t in TRANSACTIONS if t['tipe'] == 'keluar'][:20]
+        barang = fetch_one(f"SELECT {ITEM_COLUMNS} FROM items WHERE id = %s", (barang_id,))
+        if barang and jumlah > 0:
+            keterangan = request.form.get('keterangan', '')
+            petugas = session.get('nama', 'Petugas')
+            user_id = session.get('user_id')
+
+            with get_connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute(
+                        "UPDATE items SET stok = stok - %s WHERE id = %s AND stok >= %s",
+                        (jumlah, barang_id, jumlah),
+                    )
+                    if cursor.rowcount > 0:
+                        record_transaction(cursor, 'keluar', barang, jumlah, keterangan, petugas, user_id)
+                        flash(f'{jumlah} {barang["satuan"]} {barang["nama"]} berhasil dikeluarkan dari stok!', 'success')
+                        return redirect(url_for('barang_keluar'))
+
+        flash('Data tidak valid atau stok tidak mencukupi!', 'danger')
+
+    barang_list = fetch_all(f"SELECT {ITEM_COLUMNS} FROM items ORDER BY id ASC")
+    keluar_list = fetch_all(
+        """
+        SELECT id, kode_transaksi, tipe, item_id AS barang_id,
+               barang_nama, barang_kode, kategori, jumlah, satuan,
+               DATE_FORMAT(tanggal, '%%Y-%%m-%%d') AS tanggal,
+               keterangan, petugas
+        FROM transactions
+        WHERE tipe = 'keluar'
+        ORDER BY tanggal DESC, id DESC
+        LIMIT 20
+        """
+    )
     return render_template('barang_keluar.html',
-                           barang_list=BARANG_LIST,
+                           barang_list=barang_list,
                            keluar_list=keluar_list,
                            page_title='Barang Keluar')
 
@@ -498,11 +620,26 @@ def barang_keluar():
 def riwayat():
     tipe = request.args.get('tipe', '')
     search = request.args.get('search', '').lower()
-    filtered = TRANSACTIONS
+
+    sql = """
+        SELECT id, kode_transaksi, tipe, item_id AS barang_id,
+               barang_nama, barang_kode, kategori, jumlah, satuan,
+               DATE_FORMAT(tanggal, '%%Y-%%m-%%d') AS tanggal,
+               keterangan, petugas
+        FROM transactions
+        WHERE 1=1
+    """
+    params = []
     if tipe:
-        filtered = [t for t in filtered if t['tipe'] == tipe]
+        sql += " AND tipe = %s"
+        params.append(tipe)
     if search:
-        filtered = [t for t in filtered if search in t['barang_nama'].lower() or search in t['kode_transaksi'].lower()]
+        like_term = f"%{search}%"
+        sql += " AND (LOWER(barang_nama) LIKE %s OR LOWER(kode_transaksi) LIKE %s)"
+        params.extend([like_term, like_term])
+    sql += " ORDER BY tanggal DESC, id DESC"
+
+    filtered = fetch_all(sql, tuple(params))
     return render_template('riwayat.html',
                            transactions=filtered,
                            tipe=tipe,
@@ -517,23 +654,36 @@ def laporan():
     kpi = get_kpi()
     kategori_data = get_kategori_data()
 
-    # Per-category breakdown
-    cat_breakdown = []
-    for cat in CATEGORIES:
-        items = [b for b in BARANG_LIST if b['kategori'] == cat]
-        if items:
-            cat_breakdown.append({
-                'kategori': cat,
-                'jumlah_item': len(items),
-                'total_stok': sum(b['stok'] for b in items),
-                'total_nilai': sum(b['stok'] * b['harga'] for b in items),
-            })
+    cat_rows = fetch_all(
+        """
+        SELECT kategori,
+               COUNT(*) AS jumlah_item,
+               COALESCE(SUM(stok), 0) AS total_stok,
+               COALESCE(SUM(stok * harga), 0) AS total_nilai
+        FROM items
+        GROUP BY kategori
+        """
+    )
+    cat_row_map = {
+        r['kategori']: {
+            'kategori': r['kategori'],
+            'jumlah_item': int(r['jumlah_item']),
+            'total_stok': int(r['total_stok']),
+            'total_nilai': int(r['total_nilai']),
+        }
+        for r in cat_rows
+    }
+    cat_breakdown = [cat_row_map[cat] for cat in CATEGORIES if cat in cat_row_map]
+    for cat, data in cat_row_map.items():
+        if cat not in CATEGORIES:
+            cat_breakdown.append(data)
 
-    # Top items by stock value
-    top_items = sorted(BARANG_LIST, key=lambda b: b['stok'] * b['harga'], reverse=True)[:5]
-
-    # Low stock items
-    low_stock = [b for b in BARANG_LIST if b['stok'] <= b['stok_min']]
+    top_items = fetch_all(
+        f"SELECT {ITEM_COLUMNS} FROM items ORDER BY (stok * harga) DESC, id ASC LIMIT 5"
+    )
+    low_stock = fetch_all(
+        f"SELECT {ITEM_COLUMNS} FROM items WHERE stok <= stok_min ORDER BY id ASC"
+    )
 
     return render_template('laporan.html',
                            kpi=kpi,
@@ -547,7 +697,7 @@ def laporan():
 @app.route('/profil')
 @login_required
 def profil():
-    user = USERS.get(session.get('username'))
+    user = get_session_user()
     return render_template('profil.html',
                            user=user,
                            page_title='Profil')
@@ -605,18 +755,19 @@ def api_login():
 @app.route('/api/barang', methods=['GET'])
 @jwt_required
 def api_barang_list():
+    barang_list = fetch_all(f"SELECT {ITEM_COLUMNS} FROM items ORDER BY id ASC")
     return jsonify({
         'status': 'success',
-        'total': len(BARANG_LIST),
+        'total': len(barang_list),
         'requested_by': g.jwt_user.get('username'),
-        'data': BARANG_LIST,
+        'data': barang_list,
     }), 200
 
 
 @app.route('/api/barang/<int:barang_id>', methods=['GET'])
 @jwt_required
 def api_barang_detail(barang_id):
-    barang = next((b for b in BARANG_LIST if b['id'] == barang_id), None)
+    barang = fetch_one(f"SELECT {ITEM_COLUMNS} FROM items WHERE id = %s", (barang_id,))
     if barang:
         return jsonify(barang), 200
     return jsonify({'error': 'Not found'}), 404
