@@ -5,7 +5,7 @@ Flask Application with MySQL persistence, authentication, RBAC, and JWT API.
 import json
 import os
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from functools import wraps
 
 import jwt
@@ -81,6 +81,12 @@ def fetch_all(sql, params=()):
         with conn.cursor() as cursor:
             cursor.execute(sql, params)
             return cursor.fetchall()
+
+
+def format_tanggal(value):
+    if isinstance(value, (datetime, date)):
+        return value.strftime('%Y-%m-%d')
+    return str(value)[:10] if value else ''
 
 
 def record_transaction(cursor, tipe, barang, jumlah, keterangan, petugas, user_id=None):
@@ -242,7 +248,7 @@ def get_timeline():
     rows = fetch_all(
         """
         SELECT tipe, jumlah, satuan, barang_nama, petugas,
-               DATE_FORMAT(tanggal, '%%Y-%%m-%%d') AS tanggal
+               tanggal
         FROM transactions
         ORDER BY tanggal DESC, id DESC
         LIMIT 10
@@ -259,7 +265,7 @@ def get_timeline():
             'label': label,
             'desc': f"{t['jumlah']} {t['satuan']} {t['barang_nama']}",
             'petugas': t['petugas'],
-            'tanggal': t['tanggal'],
+            'tanggal': format_tanggal(t['tanggal']),
         })
     return timeline
 
@@ -269,8 +275,7 @@ def get_chart_data():
     start_day = (datetime.now() - timedelta(days=6)).strftime('%Y-%m-%d')
     rows = fetch_all(
         """
-        SELECT DATE_FORMAT(tanggal, '%%Y-%%m-%%d') AS day_str,
-               tipe,
+        SELECT tanggal, tipe,
                COALESCE(SUM(jumlah), 0) AS total_qty
         FROM transactions
         WHERE tanggal >= %s
@@ -278,7 +283,10 @@ def get_chart_data():
         """,
         (start_day,),
     )
-    totals = {(r['day_str'], r['tipe']): int(r['total_qty']) for r in rows}
+    totals = {}
+    for row in rows:
+        key = (format_tanggal(row['tanggal']), row['tipe'])
+        totals[key] = totals.get(key, 0) + int(row['total_qty'])
 
     labels = []
     masuk_data = []
@@ -552,7 +560,7 @@ def barang_masuk():
         """
         SELECT id, kode_transaksi, tipe, item_id AS barang_id,
                barang_nama, barang_kode, kategori, jumlah, satuan,
-               DATE_FORMAT(tanggal, '%%Y-%%m-%%d') AS tanggal,
+               tanggal,
                keterangan, petugas
         FROM transactions
         WHERE tipe = 'masuk'
@@ -560,6 +568,8 @@ def barang_masuk():
         LIMIT 20
         """
     )
+    for row in masuk_list:
+        row['tanggal'] = format_tanggal(row['tanggal'])
     return render_template('barang_masuk.html',
                            barang_list=barang_list,
                            masuk_list=masuk_list,
@@ -601,7 +611,7 @@ def barang_keluar():
         """
         SELECT id, kode_transaksi, tipe, item_id AS barang_id,
                barang_nama, barang_kode, kategori, jumlah, satuan,
-               DATE_FORMAT(tanggal, '%%Y-%%m-%%d') AS tanggal,
+               tanggal,
                keterangan, petugas
         FROM transactions
         WHERE tipe = 'keluar'
@@ -609,6 +619,8 @@ def barang_keluar():
         LIMIT 20
         """
     )
+    for row in keluar_list:
+        row['tanggal'] = format_tanggal(row['tanggal'])
     return render_template('barang_keluar.html',
                            barang_list=barang_list,
                            keluar_list=keluar_list,
@@ -624,7 +636,7 @@ def riwayat():
     sql = """
         SELECT id, kode_transaksi, tipe, item_id AS barang_id,
                barang_nama, barang_kode, kategori, jumlah, satuan,
-               DATE_FORMAT(tanggal, '%%Y-%%m-%%d') AS tanggal,
+               tanggal,
                keterangan, petugas
         FROM transactions
         WHERE 1=1
@@ -640,6 +652,8 @@ def riwayat():
     sql += " ORDER BY tanggal DESC, id DESC"
 
     filtered = fetch_all(sql, tuple(params))
+    for row in filtered:
+        row['tanggal'] = format_tanggal(row['tanggal'])
     return render_template('riwayat.html',
                            transactions=filtered,
                            tipe=tipe,
