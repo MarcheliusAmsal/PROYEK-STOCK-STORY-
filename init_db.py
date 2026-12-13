@@ -6,10 +6,10 @@ import os
 import random
 from datetime import datetime, timedelta
 
-import pymysql
+import sqlite3
 from werkzeug.security import generate_password_hash
 
-from db import get_connection
+from db import DB_ENGINE, SQLITE_PATH, BASE_DIR, get_connection
 
 SEED_USERS = [
     {
@@ -56,6 +56,9 @@ SEED_ITEMS = [
 
 def ensure_database():
     """Connect directly to DB_NAME; create database first if missing (with try-except for shared hosts)."""
+    if DB_ENGINE == 'sqlite':
+        return get_connection()
+    import pymysql
     db_name = os.getenv('DB_NAME', 'stockstory_db').strip()
     try:
         conn = get_connection(include_db=True)
@@ -87,7 +90,7 @@ def ensure_database():
 def create_tables(conn):
     """Create relational tables if they do not exist."""
     with conn.cursor() as cursor:
-        cursor.execute(
+        statements = [
             """
             CREATE TABLE IF NOT EXISTS users (
                 id INT AUTO_INCREMENT PRIMARY KEY,
@@ -104,10 +107,8 @@ def create_tables(conn):
                 avatar_initial VARCHAR(10) NOT NULL DEFAULT '',
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            """
-        )
+            """,
 
-        cursor.execute(
             """
             CREATE TABLE IF NOT EXISTS items (
                 id INT AUTO_INCREMENT PRIMARY KEY,
@@ -124,10 +125,8 @@ def create_tables(conn):
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            """
-        )
+            """,
 
-        cursor.execute(
             """
             CREATE TABLE IF NOT EXISTS transactions (
                 id INT AUTO_INCREMENT PRIMARY KEY,
@@ -152,7 +151,18 @@ def create_tables(conn):
                     ON DELETE SET NULL ON UPDATE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             """
-        )
+        ]
+        for sql in statements:
+            if DB_ENGINE == 'sqlite':
+                sql = (sql.replace('INT AUTO_INCREMENT PRIMARY KEY', 'INTEGER PRIMARY KEY AUTOINCREMENT')
+                       .replace('VARCHAR(50)', 'TEXT').replace('VARCHAR(255)', 'TEXT')
+                       .replace('VARCHAR(100)', 'TEXT').replace('VARCHAR(120)', 'TEXT')
+                       .replace('VARCHAR(150)', 'TEXT').replace('VARCHAR(30)', 'TEXT')
+                       .replace('VARCHAR(80)', 'TEXT').replace('BIGINT', 'INTEGER')
+                       .replace("ENUM('masuk', 'keluar')", 'TEXT')
+                       .replace(' ON UPDATE CURRENT_TIMESTAMP', '')
+                       .replace(') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci', ')'))
+            cursor.execute(sql)
     print("[OK] Tabel 'users', 'items', dan 'transactions' siap.")
 
 
