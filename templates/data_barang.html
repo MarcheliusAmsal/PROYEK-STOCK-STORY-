@@ -22,7 +22,7 @@
         <select name="kategori" class="ss-select" aria-label="Filter category">
             <option value="">Semua Kategori</option>
             {% for cat in categories %}
-            <option value="{{ cat }}" {{ 'selected' if kategori == cat }}>{{ cat }}</option>
+            <option value="{{ cat }}" {{ 'selected' if kategori|lower == cat|lower }}>{{ cat }}</option>
             {% endfor %}
         </select>
     </div>

@@ -173,9 +173,7 @@
         setTimeout(() => {
             const fc = document.getElementById('flashContainer');
             if (fc) {
-                fc.style.transition = 'opacity 0.5s';
-                fc.style.opacity = '0';
-                setTimeout(() => fc.remove(), 500);
+                fc.remove();
             }
         }, 4000);
     </script>

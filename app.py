@@ -4,6 +4,7 @@ Flask Application with MySQL persistence, authentication, RBAC, and JWT API.
 """
 import json
 import os
+import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from functools import wraps
@@ -394,8 +395,17 @@ def dashboard():
 @app.route('/data-barang')
 @login_required
 def data_barang():
-    search = request.args.get('search', '').lower()
-    kategori = request.args.get('kategori', '')
+    search = request.args.get('search', '').strip().lower()
+    kategori = request.args.get('kategori', '').strip()
+
+    categories = fetch_all(
+        """
+        SELECT DISTINCT TRIM(kategori) AS kategori
+        FROM items
+        WHERE kategori IS NOT NULL AND TRIM(kategori) <> ''
+        ORDER BY kategori
+        """
+    )
 
     sql = f"SELECT {ITEM_COLUMNS} FROM items WHERE 1=1"
     params = []
@@ -404,14 +414,14 @@ def data_barang():
         sql += " AND (LOWER(nama) LIKE %s OR LOWER(kode) LIKE %s)"
         params.extend([like_term, like_term])
     if kategori:
-        sql += " AND kategori = %s"
+        sql += " AND LOWER(TRIM(kategori)) = LOWER(%s)"
         params.append(kategori)
     sql += " ORDER BY id ASC"
 
     filtered = fetch_all(sql, tuple(params))
     return render_template('data_barang.html',
                            barang_list=filtered,
-                           categories=CATEGORIES,
+                           categories=[row['kategori'] for row in categories],
                            search=search,
                            kategori=kategori,
                            page_title='Data Barang')
@@ -708,12 +718,89 @@ def laporan():
                            page_title='Laporan Inventaris')
 
 
-@app.route('/profil')
+@app.route('/profil', methods=['GET', 'POST'])
 @login_required
 def profil():
     user = get_session_user()
+
+    if request.method == 'POST':
+        profile_data = {
+            'nama': request.form.get('nama', '').strip(),
+            'email': request.form.get('email', '').strip(),
+            'telepon': request.form.get('telepon', '').strip(),
+            'jabatan': request.form.get('jabatan', '').strip(),
+            'perusahaan': request.form.get('perusahaan', '').strip(),
+            'alamat': request.form.get('alamat', '').strip(),
+        }
+        errors = []
+
+        if not profile_data['nama']:
+            errors.append('Nama lengkap wajib diisi.')
+        elif len(profile_data['nama']) > 100:
+            errors.append('Nama lengkap maksimal 100 karakter.')
+
+        email = profile_data['email']
+        if not email or not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', email):
+            errors.append('Masukkan alamat email yang valid.')
+        elif len(email) > 120:
+            errors.append('Email maksimal 120 karakter.')
+
+        if len(profile_data['telepon']) > 30:
+            errors.append('Nomor telepon maksimal 30 karakter.')
+        if len(profile_data['jabatan']) > 100:
+            errors.append('Jabatan maksimal 100 karakter.')
+        if len(profile_data['perusahaan']) > 150:
+            errors.append('Nama perusahaan maksimal 150 karakter.')
+
+        if not errors:
+            email_owner = fetch_one(
+                "SELECT id FROM users WHERE LOWER(email) = LOWER(%s) AND id <> %s LIMIT 1",
+                (email, user['id']),
+            )
+            if email_owner:
+                errors.append('Email tersebut sudah digunakan akun lain.')
+
+        avatar_initial = ''.join(part[0] for part in profile_data['nama'].split()[:2]).upper()
+        if errors:
+            display_user = dict(user)
+            display_user.update(profile_data)
+            display_user['avatar_initial'] = avatar_initial
+            for error in errors:
+                flash(error, 'danger')
+            return render_template('profil.html',
+                                   user=display_user,
+                                   edit_mode=True,
+                                   page_title='Profil')
+
+        with get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE users
+                    SET nama = %s, email = %s, telepon = %s, jabatan = %s,
+                        perusahaan = %s, alamat = %s, avatar_initial = %s
+                    WHERE id = %s
+                    """,
+                    (
+                        profile_data['nama'],
+                        email,
+                        profile_data['telepon'],
+                        profile_data['jabatan'],
+                        profile_data['perusahaan'],
+                        profile_data['alamat'],
+                        avatar_initial,
+                        user['id'],
+                    ),
+                )
+
+        session['nama'] = profile_data['nama']
+        session['inisial'] = avatar_initial
+        flash('Profil berhasil diperbarui.', 'success')
+        return redirect(url_for('profil'))
+
     return render_template('profil.html',
                            user=user,
+                           edit_mode=request.args.get('edit') == '1',
                            page_title='Profil')
 
 
